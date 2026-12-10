@@ -7,12 +7,16 @@
   1. 环境变量 P05_PATH / P06_PATH / P09_PATH
   2. 本仓 firmware/ 目录
   3. 本仓 20_固件数据_FIRMWARE/ 目录（兼容旧布局）
-  4. 同级 magiclumix/20_固件数据_FIRMWARE/ 或上级 firmware/ 目录
-  5. 当前工作目录
+  4. 同级 magiclumix/20_固件数据_FIRMWARE/
+  5. 同级 lumix-s9-mod/firmware/ 或 lumix-s9-mod/20_固件数据_FIRMWARE/
+  6. 上级 firmware/ 目录
+  7. 当前工作目录
 """
 from __future__ import annotations
 
+import hashlib
 import os
+import sys
 from pathlib import Path
 from typing import Optional
 
@@ -85,18 +89,20 @@ def find_partition(kind: str) -> Optional[Path]:
             return Path(val).resolve()
 
     dirs = _search_dirs()
-    # 1) Exact known filename
     for d in dirs:
         for name in spec["names"]:
             cand = d / name
             if cand.is_file():
                 return cand
-    # 2) Keyword + exact size match
+
     for d in dirs:
         for f in sorted(d.glob("*.bin")):
-            if f.stat().st_size == spec["size"]:
-                return f
-    # 3) Keyword match fallback
+            try:
+                if f.stat().st_size == spec["size"]:
+                    return f
+            except OSError:
+                continue
+
     for d in dirs:
         for f in sorted(d.glob("*.bin")):
             if any(kw.lower() in f.name.lower() for kw in spec["keywords"]):
@@ -109,7 +115,65 @@ def require_partition(kind: str) -> Path:
     if p is None:
         spec = SPECS[kind.lower()]
         raise FileNotFoundError(
-            f"未找到 DC-S9 FW0210 {kind.upper()} 固件镜像（期望 {spec['names'][0]}，大小 {spec['size']} B，MD5 {spec['md5']}）。"
+            f"未找到 DC-S9 FW0210 {kind.upper()} 固件镜像"
+            f"（期望 {spec['names'][0]}，大小 {spec['size']} B，MD5 {spec['md5']}）。"
             f"请放入 firmware/ 目录或设置环境变量 {spec['env'][0]}。"
         )
     return p
+
+
+def verify_partition(kind: str, check_md5: bool = True) -> dict:
+    """返回 {path, size, expected_size, size_ok, md5, expected_md5, md5_ok}。"""
+    p = require_partition(kind)
+    spec = SPECS[kind.lower()]
+    size = p.stat().st_size
+    result = {
+        "kind": kind.lower(),
+        "path": str(p),
+        "size": size,
+        "expected_size": spec["size"],
+        "size_ok": size == spec["size"],
+        "md5": None,
+        "expected_md5": spec["md5"],
+        "md5_ok": None,
+    }
+    if check_md5:
+        h = hashlib.md5()
+        with p.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                h.update(chunk)
+        result["md5"] = h.hexdigest()
+        result["md5_ok"] = result["md5"] == spec["md5"]
+    return result
+
+
+def main(argv: list[str]) -> int:
+    check_md5 = "--no-md5" not in argv
+    print("=== fw_locate · DC-S9 FW0210 分区定位 ===")
+    print(f"项目根: {REPO_ROOT}")
+    print(f"搜索目录 ({len(_search_dirs())}):")
+    for d in _search_dirs():
+        print(f"  - {d}")
+    print()
+    ok = 0
+    for kind in ("p05", "p06", "p09"):
+        try:
+            info = verify_partition(kind, check_md5=check_md5)
+        except FileNotFoundError as exc:
+            print(f"[MISS] {kind.upper()}: {exc}")
+            continue
+        mark = "OK  " if info["size_ok"] else "SIZE"
+        if check_md5 and not info["md5_ok"]:
+            mark = "MD5!"
+        else:
+            ok += 1
+        print(f"[{mark}] {kind.upper()}  {info['size']:>10,} B  {info['path']}")
+        if check_md5:
+            print(f"        md5 {info['md5']}  (期望 {info['expected_md5']})")
+    print()
+    print(f"结论: {ok}/3 分区校验通过（{'含' if check_md5 else '不含'} MD5）")
+    return 0 if ok == 3 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
