@@ -1,0 +1,22 @@
+__pycache__/
+*.py[cod]
+*.pyo
+.DS_Store
+Thumbs.db
+
+# 严禁提交厂商固件镜像与大体积素材
+firmware/
+firmware/*.bin
+*.bin
+*.BIN
+*.MOV
+*.MP4
+*.DNG
+*.RW2
+tmp/
+*.tmp
+
+# 本地测量产物
+evidence/*.jpg
+evidence/*.png
+!evidence/.gitkeep
